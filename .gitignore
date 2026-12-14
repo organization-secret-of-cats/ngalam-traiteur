@@ -23,3 +23,5 @@ dist-ssr
 .env
 
 .next
+# Server credentials
+server_connections.txt

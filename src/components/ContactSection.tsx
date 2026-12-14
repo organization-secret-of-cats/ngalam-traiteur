@@ -1,22 +1,34 @@
 "use client";
 
-import { Mail, Phone, MapPin, Send, CheckCircle, AlertCircle, Loader2 } from "lucide-react";
-import { useState, FormEvent, useRef, useEffect, useCallback } from "react";
-import styles from './ContactSection.module.css'
+import {
+  AlertCircle, CalendarDays, CheckCircle, Clock, Loader2, Mail, MapPin, MessageSquareText, Phone, Send,
+  ShieldCheck, User, Users,
+} from "lucide-react";
+import Image from "next/image";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 
+import HERO_BUFFET from "../assets/hero-buffet.jpg";
 import ICON_CARD from "../icons/card.png";
 import ICON_MONEY from "../icons/money.png";
+import { business } from "../config/site";
+import type { Locale } from "../i18n/config";
+import type { Dictionary } from "../i18n/dictionaries";
+import Reveal from "./Reveal";
 
-// ─── SPAM PROTECTION UTILITIES ──────────────────────────────────────────────
+// ─── Spam protection ────────────────────────────────────────────────────────
 
-/** 1. Honeypot field — bots fill it, humans never see it */
+/** 1. Honeypot field: bots fill it, humans never see it. */
 const HONEYPOT_FIELD = "website";
 
-/** 2. Rate-limit: max 3 submissions, then random 15–30 min cooldown */
+/** 2. Rate limit: max 3 submissions, then a random 15–30 min cooldown. */
 const RATE_LIMIT = 3;
-const RL_KEY = "contact_rl"; // { count, windowStart, cooldownMs }
+const RL_KEY = "contact_rl";
 
-interface RLData { count: number; windowStart: number; cooldownMs: number }
+interface RLData {
+  count: number;
+  windowStart: number;
+  cooldownMs: number;
+}
 
 function randomCooldownMs(): number {
   const min = 15 * 60 * 1000;
@@ -27,195 +39,172 @@ function randomCooldownMs(): number {
 function getRLData(): RLData {
   try {
     const raw = localStorage.getItem(RL_KEY);
-    if (!raw) return { count: 0, windowStart: Date.now(), cooldownMs: randomCooldownMs() };
-    return JSON.parse(raw) as RLData;
-  } catch { return { count: 0, windowStart: Date.now(), cooldownMs: randomCooldownMs() }; }
+    if (raw) return JSON.parse(raw) as RLData;
+  } catch {}
+  return { count: 0, windowStart: Date.now(), cooldownMs: randomCooldownMs() };
 }
 
 function getRemainingCooldownMs(): number {
   const { count, windowStart, cooldownMs } = getRLData();
   if (count < RATE_LIMIT) return 0;
-  const elapsed = Date.now() - windowStart;
-  return Math.max(0, cooldownMs - elapsed);
+  return Math.max(0, cooldownMs - (Date.now() - windowStart));
 }
 
 function incrementRLCount() {
   try {
     const { count, windowStart, cooldownMs } = getRLData();
     const expired = Date.now() - windowStart >= cooldownMs;
-    localStorage.setItem(RL_KEY, JSON.stringify({
-      count: expired ? 1 : count + 1,
-      windowStart: expired ? Date.now() : windowStart,
-      cooldownMs: expired ? randomCooldownMs() : cooldownMs,
-    }));
+    localStorage.setItem(
+      RL_KEY,
+      JSON.stringify({
+        count: expired ? 1 : count + 1,
+        windowStart: expired ? Date.now() : windowStart,
+        cooldownMs: expired ? randomCooldownMs() : cooldownMs,
+      }),
+    );
   } catch {}
 }
 
 function formatCountdown(ms: number): string {
   const totalSec = Math.ceil(ms / 1000);
-  const m = Math.floor(totalSec / 60);
-  const s = totalSec % 60;
-  return `${m}:${String(s).padStart(2, "0")}`;
+  return `${Math.floor(totalSec / 60)}:${String(totalSec % 60).padStart(2, "0")}`;
 }
 
-/** 3. Time-gate: form must be visible for at least N ms before submit */
-const MIN_FILL_TIME_MS = 3000; // 3 seconds
+/** 3. Time gate: the form must be on screen for a few seconds before submit. */
+const MIN_FILL_TIME_MS = 3000;
 
-/** 4. Disposable email domains blocklist */
+/** 4. Disposable email domains. */
 const DISPOSABLE_DOMAINS = [
-  "mailinator.com","guerrillamail.com","10minutemail.com","tempmail.com",
-  "throwam.com","yopmail.com","sharklasers.com","guerrillamailblock.com",
-  "grr.la","guerrillamail.info","spam4.me","trashmail.com","trashmail.me",
-  "trashmail.net","dispostable.com","maildrop.cc","spamgourmet.com",
+  "mailinator.com", "guerrillamail.com", "10minutemail.com", "tempmail.com",
+  "throwam.com", "yopmail.com", "sharklasers.com", "guerrillamailblock.com",
+  "grr.la", "guerrillamail.info", "spam4.me", "trashmail.com", "trashmail.me",
+  "trashmail.net", "dispostable.com", "maildrop.cc", "spamgourmet.com",
 ];
 
 function isDisposableEmail(email: string): boolean {
-  const domain = email.split("@")[1]?.toLowerCase() || "";
-  return DISPOSABLE_DOMAINS.includes(domain);
+  return DISPOSABLE_DOMAINS.includes(email.split("@")[1]?.toLowerCase() || "");
 }
 
-/** 5. Simple content validation — detect obvious spam patterns */
+/** 5. Obvious spam content. */
 const SPAM_PATTERNS = [
   /\b(casino|viagra|crypto|bitcoin|nft|loan|prize|winner|click here|buy now)\b/i,
-  /https?:\/\//gi, // no URLs in message
+  /https?:\/\//i,
 ];
 
 function hasSpamContent(text: string): boolean {
   return SPAM_PATTERNS.some((p) => p.test(text));
 }
 
-// ─── COMPONENT ──────────────────────────────────────────────────────────────
+// ─── Component ──────────────────────────────────────────────────────────────
 
-interface FormData {
+interface FormState {
   name: string;
   email: string;
   phone: string;
+  eventType: string;
   eventDate: string;
   guests: string;
   message: string;
-  [HONEYPOT_FIELD]: string; // honeypot
+  [HONEYPOT_FIELD]: string;
 }
+
+const EMPTY: FormState = { name: "", email: "", phone: "", eventType: "", eventDate: "", guests: "", message: "", [HONEYPOT_FIELD]: "" };
 
 type Status = "idle" | "loading" | "success" | "error";
 
-export default function ContactSection() {
-  const [formData, setFormData] = useState<FormData>({
-    name: "",
-    email: "",
-    phone: "",
-    eventDate: "",
-    guests: "",
-    message: "",
-    [HONEYPOT_FIELD]: "",
-  });
-
+export default function ContactSection({ lang, t }: { lang: Locale; t: Dictionary["contact"] }) {
+  const [formData, setFormData] = useState<FormState>(EMPTY);
   const [status, setStatus] = useState<Status>("idle");
   const [errorMessage, setErrorMessage] = useState("");
-  const [fieldErrors, setFieldErrors] = useState<Partial<Record<keyof FormData, string>>>({});
-  const [focusedField, setFocusedField] = useState<string | null>(null);
-  const [cooldownRemaining, setCooldownRemaining] = useState<number>(() => getRemainingCooldownMs());
+  const [fieldErrors, setFieldErrors] = useState<Partial<Record<keyof FormState, string>>>({});
+  const [cooldownRemaining, setCooldownRemaining] = useState(0);
+  const [today, setToday] = useState<string>();
 
   const formLoadTime = useRef<number>(Date.now());
   const isSubmitted = status === "success";
   const isRateLimited = cooldownRemaining > 0;
 
-  // Re-record load time when section mounts
+  // Browser-only values are read after mount to keep server and client HTML identical.
   useEffect(() => {
     formLoadTime.current = Date.now();
+    setCooldownRemaining(getRemainingCooldownMs());
+    setToday(new Date().toISOString().split("T")[0]);
   }, []);
 
-  // Countdown ticker
   useEffect(() => {
-    if (cooldownRemaining <= 0) return;
+    if (!isRateLimited) return;
     const id = setInterval(() => {
       const remaining = getRemainingCooldownMs();
       setCooldownRemaining(remaining);
       if (remaining <= 0) clearInterval(id);
     }, 1000);
     return () => clearInterval(id);
-  }, [cooldownRemaining > 0]);
+  }, [isRateLimited]);
 
-  // ── Client-side validation ──────────────────────────────────────────────
   const validate = useCallback((): boolean => {
-    const errors: Partial<Record<keyof FormData, string>> = {};
+    const errors: Partial<Record<keyof FormState, string>> = {};
+    const e = t.errors;
 
-    if (!formData.name.trim() || formData.name.trim().length < 2)
-      errors.name = "Veuillez entrer votre nom complet.";
+    if (formData.name.trim().length < 2) errors.name = e.name;
 
-    if (!formData.email.trim())
-      errors.email = "L'email est requis.";
-    else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(formData.email))
-      errors.email = "Format d'email invalide.";
-    else if (isDisposableEmail(formData.email))
-      errors.email = "Veuillez utiliser une adresse email permanente.";
+    if (!formData.email.trim()) errors.email = e.emailRequired;
+    else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(formData.email)) errors.email = e.emailInvalid;
+    else if (isDisposableEmail(formData.email)) errors.email = e.emailDisposable;
 
-    if (formData.phone && !/^[+\d\s\-()]{6,20}$/.test(formData.phone))
-      errors.phone = "Numéro de téléphone invalide.";
+    if (formData.phone && !/^[+\d\s\-()]{6,20}$/.test(formData.phone)) errors.phone = e.phone;
 
-    if (!formData.message.trim() || formData.message.trim().length < 10)
-      errors.message = "Merci d'écrire un message d'au moins 10 caractères.";
-    else if (hasSpamContent(formData.message))
-      errors.message = "Votre message contient du contenu non autorisé.";
+    if (formData.message.trim().length < 10) errors.message = e.messageShort;
+    else if (hasSpamContent(formData.message)) errors.message = e.messageSpam;
 
     setFieldErrors(errors);
     return Object.keys(errors).length === 0;
-  }, [formData]);
+  }, [formData, t.errors]);
 
-  // ── Submit handler ──────────────────────────────────────────────────────
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
 
-    // Guard: honeypot
     if (formData[HONEYPOT_FIELD]) return;
 
-    // Guard: time-gate
     if (Date.now() - formLoadTime.current < MIN_FILL_TIME_MS) {
       setStatus("error");
-      setErrorMessage("Envoi trop rapide. Veuillez patienter un instant.");
+      setErrorMessage(t.errors.tooFast);
       return;
     }
 
-    // Guard: rate-limit with cooldown
     const remaining = getRemainingCooldownMs();
     if (remaining > 0) {
       setCooldownRemaining(remaining);
       return;
     }
 
-    // Guard: client validation
     if (!validate()) return;
 
     setStatus("loading");
     setErrorMessage("");
 
     try {
-      // Omit honeypot before sending
       const { [HONEYPOT_FIELD]: _hp, ...payload } = formData;
-
       const response = await fetch("/api/contact", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
+        body: JSON.stringify({ ...payload, lang }),
       });
-
-      const data = await response.json();
 
       if (!response.ok) {
         setStatus("error");
-        setErrorMessage(data.error || "Erreur lors de l'envoi du message.");
+        setErrorMessage(t.errors.send);
         return;
       }
 
       incrementRLCount();
       setCooldownRemaining(getRemainingCooldownMs());
       setStatus("success");
-      setFormData({ name:"", email:"", phone:"", eventDate:"", guests:"", message:"", [HONEYPOT_FIELD]:"" });
+      setFormData(EMPTY);
       setFieldErrors({});
-
       setTimeout(() => setStatus("idle"), 5000);
     } catch (error) {
       setStatus("error");
-      setErrorMessage("Erreur de connexion au serveur.");
+      setErrorMessage(t.errors.network);
       console.error("Submit error:", error);
     }
   };
@@ -223,118 +212,110 @@ export default function ContactSection() {
   const handleChange = (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
     const { name, value } = e.target;
     setFormData((prev) => ({ ...prev, [name]: value }));
-    // Clear per-field error on change
-    if (fieldErrors[name as keyof FormData]) {
+    if (fieldErrors[name as keyof FormState]) {
       setFieldErrors((prev) => ({ ...prev, [name]: undefined }));
     }
-    if (status === "error") { setStatus("idle"); setErrorMessage(""); }
+    if (status === "error") {
+      setStatus("idle");
+      setErrorMessage("");
+    }
   };
 
-  // ── Shared input className ──────────────────────────────────────────────
-  const inputCls = (field: keyof FormData) =>
-    `w-full px-4 py-3 rounded-xl border transition-all outline-none text-sm font-medium
-    ${fieldErrors[field]
-      ? "border-rose-400 bg-rose-50 focus:ring-2 focus:ring-rose-300"
-      : focusedField === field
-      ? "border-amber-500 bg-amber-50 ring-2 ring-amber-200"
-      : "border-stone-200 bg-stone-50 hover:border-amber-300 focus:ring-2 focus:ring-amber-200 focus:border-amber-400"
+  const inputCls = (field: keyof FormState) =>
+    `w-full rounded-2xl border pl-11 pr-4 py-3.5 text-sm font-medium text-ink outline-none transition placeholder:text-ink-muted/60 ${
+      fieldErrors[field]
+        ? "border-berry/60 bg-berry/5 focus:ring-4 focus:ring-berry/15"
+        : "border-transparent bg-cream hover:border-brand-200 focus:border-brand-400 focus:bg-white focus:ring-4 focus:ring-brand-100"
     }`;
 
+  const labelCls = "mb-1.5 block text-xs font-bold uppercase tracking-wider text-ink-muted";
+  const iconCls = "pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-brand-500";
+  const f = t.fields;
+
+  const contacts = [
+    ...business.phones.map((p) => ({ Icon: Phone, label: t.phone, value: p.display, href: p.href })),
+    { Icon: Mail, label: t.email, value: business.email, href: `mailto:${business.email}` },
+    {
+      Icon: MapPin,
+      label: t.address,
+      value: `${business.address.street}\n${business.address.postalCode} ${business.address.city}, France`,
+      href: business.mapsUrl,
+    },
+  ];
+
   return (
-    <section className="relative py-24 overflow-hidden" style={{ background: "linear-gradient(160deg, #fdf8f0 0%, #fff7ed 40%, #ffffff 100%)" }}>
+    <section id="contact" className="relative overflow-hidden bg-gradient-to-b from-cream via-brand-50 to-cream pb-40 pt-24 sm:pt-32">
+      <div aria-hidden className="pointer-events-none absolute -left-32 top-20 h-96 w-96 rounded-full bg-brand-200/40 blur-3xl" />
+      <div aria-hidden className="pointer-events-none absolute -right-24 bottom-40 h-80 w-80 rounded-full bg-brand-300/30 blur-3xl" />
 
-      {/* Decorative background blobs */}
-      <div aria-hidden className="pointer-events-none absolute -top-32 -left-32 w-96 h-96 rounded-full opacity-20"
-        style={{ background: "radial-gradient(circle, #f59e0b 0%, transparent 70%)" }} />
-      <div aria-hidden className="pointer-events-none absolute -bottom-24 -right-24 w-80 h-80 rounded-full opacity-15"
-        style={{ background: "radial-gradient(circle, #d97706 0%, transparent 70%)" }} />
+      <div className="container-page relative">
+        <Reveal className="mx-auto mb-14 max-w-2xl text-center">
+          <span className="eyebrow">{t.eyebrow}</span>
+          <h2 className="section-title mt-5 !text-5xl md:!text-6xl">{t.title}</h2>
+          <p className="mt-5 text-lg text-ink-muted">{t.subtitle}</p>
+        </Reveal>
 
-      <div className="relative max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+        <Reveal delay={0.1}>
+          <div className="grid overflow-hidden rounded-[2.5rem] bg-white shadow-lift ring-1 ring-brand-100/70 lg:grid-cols-[0.85fr_1.15fr]">
+            {/* ── Info panel ── */}
+            <div className="relative isolate overflow-hidden bg-ink p-8 text-cream sm:p-10 lg:p-12">
+              <Image src={HERO_BUFFET} alt="" fill sizes="(min-width: 1024px) 40vw, 100vw" className="-z-20 object-cover opacity-25" />
+              <div className="absolute inset-0 -z-10 bg-gradient-to-br from-ink via-ink/90 to-brand-900/80" />
+              <div aria-hidden className="absolute -bottom-24 -right-24 -z-10 h-72 w-72 rounded-full border-[28px] border-brand-500/15" />
+              <div aria-hidden className="absolute -bottom-10 -right-10 -z-10 h-40 w-40 rounded-full border-[14px] border-brand-400/20" />
 
-        {/* ── Header ── */}
-        <div className="text-center mb-20">
-          <span className="inline-block text-xs font-bold tracking-[0.25em] uppercase text-amber-600 mb-4 px-4 py-1.5 rounded-full bg-amber-100 border border-amber-200">
-            Faites votre
-          </span>
-          <h2 className="text-5xl md:text-6xl font-black text-stone-900 leading-tight">
-            Réservation
-          </h2>
-          <div className="mt-4 mx-auto w-16 h-1 rounded-full bg-gradient-to-r from-amber-500 to-amber-300" />
-        </div>
+              <h3 className="font-display text-3xl font-semibold leading-tight">{t.panelTitle}</h3>
+              <p className="mt-3 max-w-sm leading-relaxed text-cream/65">{t.panelText}</p>
 
-        <div className="grid grid-cols-1 lg:grid-cols-5 gap-12 items-start">
-
-          {/* ── Left info column ── */}
-          <div className="lg:col-span-2 space-y-10">
-
-            {/* Contact cards */}
-            <div>
-              <h3 className="text-xl font-bold text-stone-800 mb-6 flex items-center gap-2">
-                <span className="w-8 h-0.5 bg-amber-500 inline-block" />
-                Informations de Contact
-              </h3>
-              <div className="space-y-4">
-                {[
-                  { Icon: Phone, label: "Téléphone", value: "+33 6 66 03 03 42", href: "tel:+33666030342" },
-                  { Icon: Phone, label: "Téléphone", value: "+33 6 26 76 75 23", href: "tel:+33626767523" },
-                  { Icon: Mail, label: "Email", value: "ndiayeaboubakry@gmail.com", href: "mailto:ndiayeaboubakry@gmail.com" },
-                  { Icon: MapPin, label: "Adresse", value: "4 Chemin des princes\n78870 Bailly, France", href: undefined },
-                ].map(({ Icon, label, value, href }) => (
-                  <div key={label} className="flex items-start gap-4 p-4 rounded-2xl bg-white border border-stone-100 shadow-sm hover:shadow-md hover:border-amber-200 transition-all group">
-                    <div className="shrink-0 w-11 h-11 flex items-center justify-center rounded-xl bg-gradient-to-br from-amber-100 to-amber-200 text-amber-700 group-hover:scale-110 transition-transform">
-                      <Icon size={20} />
-                    </div>
-                    <div>
-                      <p className="text-xs font-semibold uppercase tracking-wider text-stone-400 mb-0.5">{label}</p>
-                      {href ? (
-                        <a href={href} className="text-stone-700 font-medium text-sm hover:text-amber-700 transition-colors whitespace-pre-line">{value}</a>
-                      ) : (
-                        <p className="text-stone-700 font-medium text-sm whitespace-pre-line">{value}</p>
-                      )}
-                    </div>
-                  </div>
+              <ul className="mt-9 space-y-2">
+                {contacts.map(({ Icon, label, value, href }) => (
+                  <li key={value}>
+                    <a
+                      href={href}
+                      {...(href.startsWith("http") ? { target: "_blank", rel: "noopener noreferrer" } : {})}
+                      className="group -mx-3 flex items-center gap-4 rounded-2xl p-3 transition-colors hover:bg-white/5"
+                    >
+                      <span className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-brand-500/15 text-brand-300 ring-1 ring-brand-400/30 transition group-hover:bg-brand-500 group-hover:text-white">
+                        <Icon size={18} />
+                      </span>
+                      <span className="min-w-0">
+                        <span className="block text-[11px] font-semibold uppercase tracking-[0.15em] text-cream/45">{label}</span>
+                        <span className="block whitespace-pre-line text-[15px] font-semibold text-cream [overflow-wrap:anywhere]">
+                          {value}
+                        </span>
+                      </span>
+                    </a>
+                  </li>
                 ))}
-              </div>
-            </div>
+              </ul>
 
-            {/* Payment section */}
-            <div>
-              <h3 className="text-xl font-bold text-stone-800 mb-2 flex items-center gap-2">
-                <span className="w-8 h-0.5 bg-amber-500 inline-block" />
-                Modalités de paiement
-              </h3>
-              <p className="text-stone-400 text-sm mb-5">Uniquement sur devis.</p>
-              <div className={styles.wrapper}>
-                <div className={styles.item}>
-                  <div className={styles.circle}>
-                    <img src={ICON_MONEY.src} alt="Espèces" className={styles.icon} />
-                  </div>
-                  <span className={styles.label}>Espèces</span>
-                </div>
-                <div className={styles.item}>
-                  <div className={styles.circle}>
-                    <img src={ICON_CARD.src} alt="Virement bancaire" className={styles.icon} />
-                  </div>
-                  <span className={styles.label}>Virement bancaire</span>
+              <div className="mt-9 border-t border-white/10 pt-7">
+                <p className="text-[11px] font-semibold uppercase tracking-[0.15em] text-cream/45">
+                  {t.paymentTitle} · {t.paymentNote}
+                </p>
+                <div className="mt-4 flex flex-wrap gap-3">
+                  {[
+                    { icon: ICON_MONEY, label: t.cash },
+                    { icon: ICON_CARD, label: t.transfer },
+                  ].map((p) => (
+                    <span key={p.label} className="flex items-center gap-3 rounded-full bg-white/10 py-1.5 pl-1.5 pr-4 text-sm font-semibold backdrop-blur">
+                      <span className="grid h-9 w-9 place-items-center rounded-full bg-white p-1.5">
+                        <Image src={p.icon} alt="" className="h-full w-full object-contain" />
+                      </span>
+                      {p.label}
+                    </span>
+                  ))}
                 </div>
               </div>
             </div>
-          </div>
 
-          {/* ── Form column ── */}
-          <div className="lg:col-span-3">
-            <div className="bg-white rounded-3xl shadow-xl border border-stone-100 p-8 md:p-10">
+            {/* ── Form ── */}
+            <div className="p-7 sm:p-10 lg:p-12">
+              <h3 className="mb-7 font-display text-2xl font-semibold">{t.formTitle}</h3>
 
-              <h3 className="text-xl font-bold text-stone-800 mb-8 flex items-center gap-2">
-                <span className="w-8 h-0.5 bg-amber-500 inline-block" />
-                Votre demande
-              </h3>
-
-              <form onSubmit={handleSubmit} noValidate className="space-y-5">
-
-                {/* ── Honeypot (invisible to humans) ── */}
-                <div aria-hidden="true" style={{ position: "absolute", left: "-9999px", width: "1px", height: "1px", overflow: "hidden" }}>
-                  <label htmlFor={HONEYPOT_FIELD}>Ne pas remplir</label>
+              <form onSubmit={handleSubmit} noValidate className="relative space-y-5">
+                <div aria-hidden="true" className="absolute -left-[9999px] h-px w-px overflow-hidden">
+                  <label htmlFor={HONEYPOT_FIELD}>{t.honeypot}</label>
                   <input
                     type="text"
                     id={HONEYPOT_FIELD}
@@ -346,150 +327,161 @@ export default function ContactSection() {
                   />
                 </div>
 
-                {/* Nom */}
+                <fieldset>
+                  <legend className={labelCls}>{t.eventTypeLabel}</legend>
+                  <div className="flex flex-wrap gap-2">
+                    {t.eventTypes.map((type) => {
+                      const selected = formData.eventType === type;
+                      return (
+                        <button
+                          key={type}
+                          type="button"
+                          aria-pressed={selected}
+                          onClick={() => setFormData((prev) => ({ ...prev, eventType: selected ? "" : type }))}
+                          className={`rounded-full px-4 py-2 text-sm font-semibold transition-all ${
+                            selected
+                              ? "scale-105 bg-brand-500 text-white shadow-soft"
+                              : "bg-cream text-ink-soft hover:bg-brand-100 hover:text-brand-800"
+                          }`}
+                        >
+                          {type}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </fieldset>
+
                 <div>
-                  <label htmlFor="name" className="block text-xs font-bold uppercase tracking-wider text-stone-500 mb-1.5">
-                    Nom complet <span className="text-amber-500">*</span>
+                  <label htmlFor="name" className={labelCls}>
+                    {f.name} <span className="text-brand-500">*</span>
                   </label>
-                  <input type="text" id="name" name="name" required
-                    value={formData.name} onChange={handleChange}
-                    onFocus={() => setFocusedField("name")} onBlur={() => setFocusedField(null)}
-                    className={inputCls("name")} placeholder="Votre nom" autoComplete="name" />
+                  <div className="relative">
+                    <User size={17} className={iconCls} />
+                    <input type="text" id="name" name="name" required value={formData.name} onChange={handleChange}
+                      className={inputCls("name")} placeholder={f.namePh} autoComplete="name"
+                      aria-invalid={!!fieldErrors.name} />
+                  </div>
                   {fieldErrors.name && <FieldError msg={fieldErrors.name} />}
                 </div>
 
-                {/* Email + Téléphone */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div className="grid gap-5 sm:grid-cols-2">
                   <div>
-                    <label htmlFor="email" className="block text-xs font-bold uppercase tracking-wider text-stone-500 mb-1.5">
-                      Email <span className="text-amber-500">*</span>
+                    <label htmlFor="email" className={labelCls}>
+                      {f.email} <span className="text-brand-500">*</span>
                     </label>
-                    <input type="email" id="email" name="email" required
-                      value={formData.email} onChange={handleChange}
-                      onFocus={() => setFocusedField("email")} onBlur={() => setFocusedField(null)}
-                      className={inputCls("email")} placeholder="votre@email.fr" autoComplete="email" />
+                    <div className="relative">
+                      <Mail size={17} className={iconCls} />
+                      <input type="email" id="email" name="email" required value={formData.email} onChange={handleChange}
+                        className={inputCls("email")} placeholder={f.emailPh} autoComplete="email"
+                        aria-invalid={!!fieldErrors.email} />
+                    </div>
                     {fieldErrors.email && <FieldError msg={fieldErrors.email} />}
                   </div>
                   <div>
-                    <label htmlFor="phone" className="block text-xs font-bold uppercase tracking-wider text-stone-500 mb-1.5">
-                      Téléphone
-                    </label>
-                    <input type="tel" id="phone" name="phone"
-                      value={formData.phone} onChange={handleChange}
-                      onFocus={() => setFocusedField("phone")} onBlur={() => setFocusedField(null)}
-                      className={inputCls("phone")} placeholder="06 12 34 56 78" autoComplete="tel" />
+                    <label htmlFor="phone" className={labelCls}>{f.phone}</label>
+                    <div className="relative">
+                      <Phone size={17} className={iconCls} />
+                      <input type="tel" id="phone" name="phone" value={formData.phone} onChange={handleChange}
+                        className={inputCls("phone")} placeholder={f.phonePh} autoComplete="tel"
+                        aria-invalid={!!fieldErrors.phone} />
+                    </div>
                     {fieldErrors.phone && <FieldError msg={fieldErrors.phone} />}
                   </div>
                 </div>
 
-                {/* Date + Convives */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div className="grid gap-5 sm:grid-cols-2">
                   <div>
-                    <label htmlFor="eventDate" className="block text-xs font-bold uppercase tracking-wider text-stone-500 mb-1.5">
-                      Date de l'événement
-                    </label>
-                    <input type="date" id="eventDate" name="eventDate"
-                      value={formData.eventDate} onChange={handleChange}
-                      onFocus={() => setFocusedField("eventDate")} onBlur={() => setFocusedField(null)}
-                      min={new Date().toISOString().split("T")[0]}
-                      className={inputCls("eventDate")} />
+                    <label htmlFor="eventDate" className={labelCls}>{f.eventDate}</label>
+                    <div className="relative">
+                      <CalendarDays size={17} className={iconCls} />
+                      <input type="date" id="eventDate" name="eventDate" value={formData.eventDate} onChange={handleChange}
+                        min={today} className={inputCls("eventDate")} />
+                    </div>
                   </div>
                   <div>
-                    <label htmlFor="guests" className="block text-xs font-bold uppercase tracking-wider text-stone-500 mb-1.5">
-                      Nombre de convives
-                    </label>
-                    <input type="number" id="guests" name="guests" min={1} max={2000}
-                      value={formData.guests} onChange={handleChange}
-                      onFocus={() => setFocusedField("guests")} onBlur={() => setFocusedField(null)}
-                      className={inputCls("guests")} placeholder="50" />
+                    <label htmlFor="guests" className={labelCls}>{f.guests}</label>
+                    <div className="relative">
+                      <Users size={17} className={iconCls} />
+                      <input type="number" id="guests" name="guests" min={1} max={2000} value={formData.guests}
+                        onChange={handleChange} className={inputCls("guests")} placeholder={f.guestsPh} />
+                    </div>
                   </div>
                 </div>
 
-                {/* Message */}
                 <div>
-                  <label htmlFor="message" className="block text-xs font-bold uppercase tracking-wider text-stone-500 mb-1.5">
-                    Votre message <span className="text-amber-500">*</span>
+                  <label htmlFor="message" className={labelCls}>
+                    {f.message} <span className="text-brand-500">*</span>
                   </label>
-                  <textarea id="message" name="message" required rows={5}
-                    value={formData.message} onChange={handleChange}
-                    onFocus={() => setFocusedField("message")} onBlur={() => setFocusedField(null)}
-                    className={`${inputCls("message")} resize-none`}
-                    placeholder="Parlez-nous de votre événement..." maxLength={1000} />
-                  <div className="flex justify-between mt-1">
-                    {fieldErrors.message
-                      ? <FieldError msg={fieldErrors.message} />
-                      : <span />
-                    }
-                    <span className="text-xs text-stone-300">{formData.message.length}/1000</span>
+                  <div className="relative">
+                    <MessageSquareText size={17} className="pointer-events-none absolute left-4 top-4 text-brand-500" />
+                    <textarea id="message" name="message" required rows={5} value={formData.message} onChange={handleChange}
+                      className={`${inputCls("message")} resize-none`} placeholder={f.messagePh} maxLength={1000}
+                      aria-invalid={!!fieldErrors.message} />
+                  </div>
+                  <div className="mt-1 flex justify-between">
+                    {fieldErrors.message ? <FieldError msg={fieldErrors.message} /> : <span />}
+                    <span className="text-xs text-ink-muted/60">{formData.message.length}/1000</span>
                   </div>
                 </div>
 
-                {/* Rate-limit countdown banner */}
                 {isRateLimited && (
-                  <div className="flex items-center gap-3 p-4 bg-amber-50 border border-amber-200 rounded-2xl text-amber-800 text-sm font-medium">
-                    <span className="shrink-0 text-amber-500">
-                      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                        <circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/>
-                      </svg>
-                    </span>
+                  <div className="flex items-center gap-3 rounded-2xl border border-brand-200 bg-brand-50 p-4 text-sm font-medium text-brand-800">
+                    <Clock size={18} className="shrink-0 text-brand-500" />
                     <span>
-                      Trop de tentatives. Réessayez dans{" "}
-                      <span className="font-black tabular-nums text-amber-700">
-                        {formatCountdown(cooldownRemaining)}
-                      </span>
+                      {t.rateLimited}{" "}
+                      <span className="font-black tabular-nums">{formatCountdown(cooldownRemaining)}</span>
                     </span>
                   </div>
                 )}
 
-                {/* Submit */}
                 <button
                   type="submit"
                   disabled={status === "loading" || isSubmitted || isRateLimited}
-                  className="w-full relative overflow-hidden bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-600 hover:to-amber-700 disabled:from-stone-300 disabled:to-stone-300 text-white font-bold py-4 px-6 rounded-2xl transition-all flex items-center justify-center gap-2 shadow-lg hover:shadow-xl hover:-translate-y-0.5 active:translate-y-0 disabled:cursor-not-allowed disabled:shadow-none text-sm tracking-wide"
+                  className="btn-primary group w-full !py-4 text-base disabled:translate-y-0 disabled:cursor-not-allowed disabled:bg-ink-muted/40 disabled:shadow-none"
                 >
                   {status === "loading" ? (
-                    <><Loader2 size={18} className="animate-spin" /> Envoi en cours…</>
+                    <><Loader2 size={18} className="animate-spin" /> {t.sending}</>
                   ) : isSubmitted ? (
-                    <><CheckCircle size={18} /> Message envoyé !</>
+                    <><CheckCircle size={18} /> {t.sent}</>
                   ) : isRateLimited ? (
-                    <><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg> {formatCountdown(cooldownRemaining)}</>
+                    <><Clock size={18} /> {formatCountdown(cooldownRemaining)}</>
                   ) : (
-                    <><Send size={18} /> Envoyer la demande</>
+                    <><Send size={18} className="transition-transform group-hover:-translate-y-0.5 group-hover:translate-x-0.5" /> {t.submit}</>
                   )}
                 </button>
 
-                {/* Feedback banners */}
-                {isSubmitted && (
-                  <div className="flex items-start gap-3 p-4 bg-emerald-50 border border-emerald-200 rounded-2xl text-emerald-800 text-sm font-medium">
-                    <CheckCircle size={18} className="shrink-0 mt-0.5 text-emerald-500" />
-                    Merci pour votre message ! Nous vous répondrons très rapidement.
-                  </div>
-                )}
-                {status === "error" && errorMessage && (
-                  <div className="flex items-start gap-3 p-4 bg-rose-50 border border-rose-200 rounded-2xl text-rose-700 text-sm font-medium">
-                    <AlertCircle size={18} className="shrink-0 mt-0.5 text-rose-500" />
-                    {errorMessage}
-                  </div>
-                )}
+                <div aria-live="polite">
+                  {isSubmitted && (
+                    <div className="flex items-start gap-3 rounded-2xl border border-sage/30 bg-sage/10 p-4 text-sm font-medium text-ink">
+                      <CheckCircle size={18} className="mt-0.5 shrink-0 text-sage" />
+                      {t.success}
+                    </div>
+                  )}
+                  {status === "error" && errorMessage && (
+                    <div className="flex items-start gap-3 rounded-2xl border border-berry/30 bg-berry/5 p-4 text-sm font-medium text-berry">
+                      <AlertCircle size={18} className="mt-0.5 shrink-0" />
+                      {errorMessage}
+                    </div>
+                  )}
+                </div>
 
-                <p className="text-center text-xs text-stone-300">
-                  Vos données sont traitées de façon confidentielle et ne sont jamais partagées.
+                <p className="flex items-center justify-center gap-1.5 text-center text-xs text-ink-muted/70">
+                  <ShieldCheck size={14} className="text-sage" />
+                  {t.privacy}
                 </p>
               </form>
             </div>
           </div>
-
-        </div>
+        </Reveal>
       </div>
     </section>
   );
 }
 
-// ── Tiny sub-component for field errors ─────────────────────────────────────
 function FieldError({ msg }: { msg: string }) {
   return (
-    <p className="mt-1 text-xs text-rose-500 flex items-center gap-1">
-      <AlertCircle size={11} /> {msg}
+    <p className="mt-1.5 flex items-center gap-1 text-xs font-medium text-berry">
+      <AlertCircle size={12} /> {msg}
     </p>
   );
 }

@@ -1,183 +1,260 @@
-import { useEffect, useState } from 'react';
-import { ChefHat, X } from 'lucide-react';
-import { AnimatePresence, motion } from 'framer-motion';
-import styles from './DishesSection.module.css'
-import { dishes } from '../data/dishes';
-import Image from 'next/image';
+"use client";
 
-type Category =
-  | 'Plats principaux'
-  | 'Cocktails'
-  | 'Entrées et salades'
-  | 'Desserts et Pièces montées';
+import { AnimatePresence, motion } from "framer-motion";
+import { ChevronLeft, ChevronRight, Expand, X } from "lucide-react";
+import Image from "next/image";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-export interface Dish {
-  id: number;
-  name: string;
-  category: Category;
-  image: string;
-}
+import { dishCategories, dishes, type Dish, type DishCategory } from "../data/dishes";
+import type { Locale } from "../i18n/config";
+import type { Dictionary } from "../i18n/dictionaries";
+import Reveal from "./Reveal";
 
-const categories: Category[] = [
-  'Plats principaux',
-  'Cocktails',
-  'Entrées et salades',
-  'Desserts et Pièces montées',
-];
+const PAGE_SIZE = 9;
+// Varied heights give the grid a lively, magazine-like rhythm.
+const aspects = ["aspect-[4/5]", "aspect-square", "aspect-[4/3]", "aspect-[3/4]", "aspect-[5/4]"];
 
-export default function DishesSection() {
-  const [selectedDish, setSelectedDish] = useState<Dish | null>(null);
+type Filter = DishCategory | "all";
 
-  const [visibleCount, setVisibleCount] = useState<Record<string, number>>({
-    'Plats principaux': 6,
-    'Cocktails': 6,
-    'Entrées et salades': 6,
-    'Desserts': 6,
-    'Pièces montées': 6,
-  });
+export default function DishesSection({ lang, t }: { lang: Locale; t: Dictionary["dishes"] }) {
+  const [filter, setFilter] = useState<Filter>("all");
+  const [visible, setVisible] = useState(PAGE_SIZE);
+  const [openIndex, setOpenIndex] = useState<number | null>(null);
 
-  const showMore = (category: Category) => {
-    setVisibleCount((prev) => ({
-      ...prev,
-      [category]: prev[category] + 6,
-    }));
-  };
+  const list = useMemo(
+    () => (filter === "all" ? dishes : dishes.filter((d) => d.category === filter)),
+    [filter],
+  );
+  const shown = list.slice(0, visible);
 
-  useEffect(() => {
-    if (!selectedDish) return;
+  const label = (d: Dish) => d.name[lang] || t.categories[d.category];
+  const alt = (d: Dish) => (d.name[lang] ? `${d.name[lang]} – Ngalam Traiteur` : t.fallbackAlt);
 
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        setSelectedDish(null);
-      }
-    };
-
-    document.addEventListener('keydown', handleKeyDown);
-    document.body.style.overflow = 'hidden';
-
-    return () => {
-      document.removeEventListener('keydown', handleKeyDown);
-      document.body.style.overflow = '';
-    };
-  }, [selectedDish]);
+  const tabs: { key: Filter; label: string; count: number }[] = [
+    { key: "all", label: t.all, count: dishes.length },
+    ...dishCategories.map((c) => ({
+      key: c,
+      label: t.categories[c],
+      count: dishes.filter((d) => d.category === c).length,
+    })),
+  ];
 
   return (
-    <section className="pt-10 bg-white">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-        <div className="text-center mb-16">
-          <div className="flex justify-center mb-4">
-            <ChefHat className="text-amber-700" size={48} />
-          </div>
-          <h2 className="text-4xl md:text-5xl font-bold text-gray-900 mb-4">
-            Nos Plats Signature
-          </h2>
-          <p className="text-xl text-gray-600 max-w-2xl mx-auto">
-            Découvrez notre sélection de plats préparés avec passion et des ingrédients de qualité
-          </p>
-        </div>
+    <section id="plats" className="relative py-24 sm:py-32">
+      <div className="container-page">
+        <Reveal className="mx-auto mb-12 max-w-2xl text-center">
+          <span className="eyebrow">{t.eyebrow}</span>
+          <h2 className="section-title mt-5">{t.title}</h2>
+          <p className="mt-5 text-lg text-ink-muted">{t.subtitle}</p>
+        </Reveal>
 
-        <div>
-          {categories.map((category, index) => {
-            const filtered = dishes.filter((d) => d.category === category);
-            if (filtered.length === 0) return null;
-
-            const visible = filtered.slice(0, visibleCount[category]);
-
+        <div className="mb-12 flex flex-wrap justify-center gap-3">
+          {tabs.map((tab) => {
+            const selected = filter === tab.key;
             return (
-              <div key={index} className="mb-20">
-                <h3 className="text-3xl font-bold text-gray-900 mb-8 text-center">
-                  {category}
-                </h3>
-
-                <div className={styles.masonry}>
-                  {visible.map((dish, index2) => (
-                    <motion.button
-                      layout
-                      initial={{ opacity: 0, scale: 0.9 }}
-                      animate={{ opacity: 1, scale: 1 }}
-                      transition={{ duration: 0.35 }}
-                      key={index2}
-                      onClick={() => setSelectedDish(dish)}
-                      className={styles['masonry-item'] + ' min-h-[260px] group relative overflow-hidden rounded-xl'}
-                    >
-                      <Image
-                        src={`/photos/1/${dish.image}`}
-                        alt={dish.name || 'Plat'}
-                        loading="lazy"
-                        className="w-full h-full object-cover transition-transform duration-700 group-hover:scale-110"
-                        fill
-                      />
-                      <div className="absolute inset-0 flex items-end p-5 bg-gradient-to-t from-black/90 via-black/40 to-transparent opacity-90 group-hover:opacity-100 transition">
-                        <h4 className="text-white text-xl font-semibold tracking-wide">{dish.name}</h4>
-                      </div>
-                    </motion.button>
-                  ))}
-                </div>
-
-                {visible.length < filtered.length && (
-                  <div className="text-center mt-6">
-                    <button
-                      onClick={() => showMore(category)}
-                      className="mt-4 px-8 py-3 rounded-full bg-amber-700 text-white font-medium tracking-wide hover:bg-amber-800 hover:scale-105 transition"
-                    >
-                      Afficher plus
-                    </button>
-                  </div>
+              <button
+                key={tab.key}
+                type="button"
+                aria-pressed={selected}
+                onClick={() => {
+                  setFilter(tab.key);
+                  setVisible(PAGE_SIZE);
+                }}
+                className={`relative rounded-full px-5 py-2.5 text-sm font-semibold transition-colors ${
+                  selected ? "text-white" : "bg-white text-ink-soft shadow-soft hover:text-brand-600"
+                }`}
+              >
+                {selected && (
+                  <motion.span
+                    layoutId="dish-tab"
+                    className="absolute inset-0 -z-0 rounded-full bg-brand-500"
+                    transition={{ type: "spring", bounce: 0.25, duration: 0.5 }}
+                  />
                 )}
-              </div>
+                <span className="relative">
+                  {tab.label}
+                  <span className={`ml-2 text-xs ${selected ? "text-brand-100" : "text-ink-muted"}`}>
+                    {tab.count}
+                  </span>
+                </span>
+              </button>
             );
           })}
         </div>
-      </div>
 
-      <AnimatePresence>
-        {selectedDish && (
-          <motion.div
-            className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4 sm:p-6"
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            onClick={() => setSelectedDish(null)}
-          >
-            <motion.div
-              className="relative w-full max-w-5xl"
-              initial={{ opacity: 0, scale: 0.92, y: 30 }}
-              animate={{ opacity: 1, scale: 1, y: 0 }}
-              exit={{ opacity: 0, scale: 0.92, y: 20 }}
-              transition={{ duration: 0.3, ease: 'easeOut' }}
-              onClick={(e) => e.stopPropagation()}
+        <ul key={filter} className="columns-2 gap-3 sm:gap-5 lg:columns-3">
+          {shown.map((dish, i) => (
+            <motion.li
+              key={`${dish.id}-${filter}`}
+              initial={{ opacity: 0, y: 24 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.5, delay: (i % PAGE_SIZE) * 0.05 }}
+              className="mb-3 break-inside-avoid sm:mb-5"
             >
               <button
                 type="button"
-                onClick={() => setSelectedDish(null)}
-                className="absolute -top-3 -right-3 sm:top-4 sm:right-4 z-10 bg-white/90 hover:bg-white text-gray-900 rounded-full p-2 shadow-lg transition"
-                aria-label="Fermer l'image"
+                onClick={() => setOpenIndex(i)}
+                className={`group relative block w-full overflow-hidden rounded-2xl bg-brand-50 sm:rounded-3xl shadow-soft ${
+                  aspects[i % aspects.length]
+                }`}
               >
-                <X size={22} />
-              </button>
-
-              <div className="overflow-hidden rounded-2xl bg-white shadow-2xl">
-                <div className="bg-black">
-                  <img
-                    src={`/photos/1/${selectedDish.image}`}
-                    alt={selectedDish.name}
-                    className="w-full max-h-[55vh] sm:max-h-[70vh] object-contain"
-                  />
-                </div>
-
-                <div className="p-4 sm:p-6">
-                  <span className="inline-block text-amber-700 text-sm font-semibold mb-2">
-                    {selectedDish.category}
+                <Image
+                  src={`/photos/1/${dish.image}`}
+                  alt={alt(dish)}
+                  fill
+                  sizes="(min-width: 1024px) 33vw, 50vw"
+                  className="object-cover transition-transform duration-700 ease-out group-hover:scale-110"
+                />
+                <span className="absolute inset-0 bg-gradient-to-t from-ink/85 via-ink/10 to-transparent opacity-80 transition-opacity duration-500 group-hover:opacity-100" />
+                <span className="absolute right-4 top-4 grid h-10 w-10 scale-75 place-items-center rounded-full bg-white/90 text-ink opacity-0 transition duration-300 group-hover:scale-100 group-hover:opacity-100">
+                  <Expand size={16} />
+                </span>
+                <span className="absolute inset-x-0 bottom-0 p-3 text-left sm:p-5">
+                  <span className="mb-2 hidden sm:inline-block rounded-full bg-brand-500/90 px-3 py-1 text-[11px] font-bold uppercase tracking-wider text-white">
+                    {t.categories[dish.category]}
                   </span>
-                  <h3 className="text-2xl sm:text-3xl font-bold text-gray-900 mb-2">
-                    {selectedDish.name}
-                  </h3>
-                </div>
-              </div>
-            </motion.div>
-          </motion.div>
+                  <span className="block translate-y-1 font-display text-sm font-semibold leading-snug text-white sm:text-xl transition-transform duration-500 group-hover:translate-y-0">
+                    {dish.name[lang]}
+                  </span>
+                </span>
+              </button>
+            </motion.li>
+          ))}
+        </ul>
+
+        {visible < list.length && (
+          <div className="mt-8 text-center">
+            <button type="button" onClick={() => setVisible((v) => v + PAGE_SIZE)} className="btn-primary">
+              {t.showMore}
+              <span className="rounded-full bg-white/20 px-2 py-0.5 text-xs">+{list.length - visible}</span>
+            </button>
+          </div>
         )}
-      </AnimatePresence>
+      </div>
+
+      <Lightbox
+        items={shown}
+        index={openIndex}
+        onIndex={setOpenIndex}
+        label={label}
+        alt={alt}
+        category={(d) => t.categories[d.category]}
+        t={t}
+      />
     </section>
+  );
+}
+
+interface LightboxProps {
+  items: Dish[];
+  index: number | null;
+  onIndex: (i: number | null) => void;
+  label: (d: Dish) => string;
+  alt: (d: Dish) => string;
+  category: (d: Dish) => string;
+  t: Dictionary["dishes"];
+}
+
+function Lightbox({ items, index, onIndex, label, alt, category, t }: LightboxProps) {
+  const closeRef = useRef<HTMLButtonElement>(null);
+  const open = index !== null;
+  const dish = open ? items[index] : null;
+
+  const step = useCallback(
+    (delta: number) => {
+      if (index === null) return;
+      onIndex((index + delta + items.length) % items.length);
+    },
+    [index, items.length, onIndex],
+  );
+
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onIndex(null);
+      if (e.key === "ArrowRight") step(1);
+      if (e.key === "ArrowLeft") step(-1);
+    };
+    document.addEventListener("keydown", onKey);
+    document.body.style.overflow = "hidden";
+    closeRef.current?.focus();
+    return () => {
+      document.removeEventListener("keydown", onKey);
+      document.body.style.overflow = "";
+    };
+  }, [open, onIndex, step]);
+
+  return (
+    <AnimatePresence>
+      {dish && (
+        <motion.div
+          role="dialog"
+          aria-modal="true"
+          aria-label={label(dish)}
+          className="fixed inset-0 z-[60] flex items-center justify-center bg-ink/90 p-4 backdrop-blur-md sm:p-8"
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          onClick={() => onIndex(null)}
+        >
+          <button
+            ref={closeRef}
+            type="button"
+            onClick={() => onIndex(null)}
+            aria-label={t.close}
+            className="absolute right-4 top-4 z-10 rounded-full bg-white/10 p-3 text-white transition hover:bg-white hover:text-ink"
+          >
+            <X size={22} />
+          </button>
+
+          {items.length > 1 && (
+            <>
+              <NavButton side="left" label={t.prev} onClick={() => step(-1)} />
+              <NavButton side="right" label={t.next} onClick={() => step(1)} />
+            </>
+          )}
+
+          <motion.figure
+            key={dish.id + dish.image}
+            className="relative w-full max-w-5xl"
+            initial={{ opacity: 0, scale: 0.95 }}
+            animate={{ opacity: 1, scale: 1 }}
+            exit={{ opacity: 0, scale: 0.95 }}
+            transition={{ duration: 0.3 }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="relative h-[60vh] sm:h-[72vh]">
+              <Image src={`/photos/1/${dish.image}`} alt={alt(dish)} fill sizes="90vw" className="object-contain" />
+            </div>
+            <figcaption className="mt-5 text-center text-white">
+              <span className="text-xs font-bold uppercase tracking-[0.2em] text-brand-300">{category(dish)}</span>
+              <span className="mt-1 block font-display text-2xl sm:text-3xl">{label(dish)}</span>
+              <span className="mt-2 block text-sm text-white/50">
+                {(index ?? 0) + 1} / {items.length}
+              </span>
+            </figcaption>
+          </motion.figure>
+        </motion.div>
+      )}
+    </AnimatePresence>
+  );
+}
+
+function NavButton({ side, label, onClick }: { side: "left" | "right"; label: string; onClick: () => void }) {
+  const Icon = side === "left" ? ChevronLeft : ChevronRight;
+  return (
+    <button
+      type="button"
+      aria-label={label}
+      onClick={(e) => {
+        e.stopPropagation();
+        onClick();
+      }}
+      className={`absolute top-1/2 z-10 -translate-y-1/2 rounded-full bg-white/10 p-3 text-white transition hover:bg-white hover:text-ink ${
+        side === "left" ? "left-2 sm:left-6" : "right-2 sm:right-6"
+      }`}
+    >
+      <Icon size={26} />
+    </button>
   );
 }
